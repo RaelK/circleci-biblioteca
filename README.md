@@ -1,5 +1,7 @@
 # BiblioTech
 
+[![CircleCI](https://dl.circleci.com/status-badge/img/gh/RaelK/circleci-biblioteca/tree/main.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/RaelK/circleci-biblioteca/tree/main)
+
 API REST de gestão de biblioteca (livros, usuários, empréstimos e devoluções), em Java 21 e Spring Boot.
 Projeto do Trabalho Prático de Gerência de Configuração e Evolução de Software.
 
