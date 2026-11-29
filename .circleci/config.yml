@@ -1,0 +1,119 @@
+# =====================================================================
+#  Pipeline de implantacao - circleci-biblioteca (BiblioTech)
+#  Etapa 1 - Commit:     build + testes de unidade + testes de integracao
+#  Etapa 2 - Aceitacao:  sobe a aplicacao e roda o teste de aceitacao (REST Assured)
+#  Etapa 3 - Lancamento: (Etapa 5 do trabalho) Docker Hub + Render
+# =====================================================================
+version: 2.1
+
+executors:
+  java21:
+    docker:
+      - image: cimg/openjdk:21.0
+    resource_class: medium
+
+commands:
+  restaurar-cache-maven:
+    steps:
+      - restore_cache:
+          keys:
+            - maven-v1-{{ checksum "pom.xml" }}
+            - maven-v1-
+  salvar-cache-maven:
+    steps:
+      - save_cache:
+          key: maven-v1-{{ checksum "pom.xml" }}
+          paths:
+            - ~/.m2/repository
+  coletar-resultados:
+    parameters:
+      pasta:
+        type: string
+    steps:
+      - run:
+          name: Coletar resultados dos testes
+          when: always
+          command: |
+            mkdir -p ~/resultados/<< parameters.pasta >>
+            find target -type f \( -path "*surefire-reports/*.xml" -o -path "*failsafe-reports/*.xml" \) \
+              -exec cp {} ~/resultados/<< parameters.pasta >>/ \; 2>/dev/null || true
+      - store_test_results:
+          path: ~/resultados
+
+jobs:
+  # ------------------------------------------------------------------
+  # ETAPA DE COMMIT
+  # ------------------------------------------------------------------
+  build-and-test:
+    executor: java21
+    steps:
+      - checkout
+      - run:
+          name: Permissao de execucao do Maven Wrapper
+          command: chmod +x mvnw
+      - restaurar-cache-maven
+      - run:
+          name: Build + testes de unidade (Surefire) + integracao (Failsafe) + cobertura (JaCoCo)
+          command: ./mvnw -B clean verify
+      - salvar-cache-maven
+      - coletar-resultados:
+          pasta: commit
+      - store_artifacts:
+          path: target/site/jacoco
+          destination: cobertura-jacoco
+      - run:
+          name: Separar o artefato (.jar) para as proximas etapas
+          command: |
+            mkdir -p workspace
+            cp target/bibliotech-*.jar workspace/app.jar
+      - store_artifacts:
+          path: workspace/app.jar
+          destination: bibliotech.jar
+      - persist_to_workspace:
+          root: .
+          paths:
+            - workspace/app.jar
+
+  # ------------------------------------------------------------------
+  # ETAPA DE TESTE DE ACEITACAO
+  # ------------------------------------------------------------------
+  acceptance-test:
+    executor: java21
+    steps:
+      - checkout
+      - run:
+          name: Permissao de execucao do Maven Wrapper
+          command: chmod +x mvnw
+      - restaurar-cache-maven
+      - attach_workspace:
+          at: .
+      - run:
+          name: Subir a aplicacao (o MESMO .jar testado na etapa de commit)
+          background: true
+          command: java -jar workspace/app.jar --server.port=8080
+      - run:
+          name: Aguardar a aplicacao ficar pronta (health check)
+          command: |
+            for i in $(seq 1 60); do
+              if curl -sf http://localhost:8080/actuator/health; then echo; echo "Aplicacao no ar"; exit 0; fi
+              sleep 2
+            done
+            echo "A aplicacao nao subiu em 120 s"; exit 1
+      - run:
+          name: Executar os testes de aceitacao (REST Assured)
+          command: ./mvnw -B -Pacceptance verify -Dapp.baseUrl=http://localhost:8080
+      - coletar-resultados:
+          pasta: aceitacao
+
+workflows:
+  pipeline-de-implantacao:
+    jobs:
+      # Roda em TODAS as branches e PRs: e o check exigido para o merge na main
+      - build-and-test
+      # Roda somente em commits na main
+      - acceptance-test:
+          requires:
+            - build-and-test
+          filters:
+            branches:
+              only: main
