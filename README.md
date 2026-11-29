@@ -39,3 +39,9 @@ Health check: http://localhost:8080/actuator/health
 - Branches: `feature/<issue>-<descricao>`, `fix/<issue>-<descricao>`, `hotfix/<descricao>`
 - Commits: Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `ci:`, `chore:`) com o número da Issue
 - Versões: SemVer (`v1.0.0`); baselines: `BL<n>_<marco>_<AAAA-MM-DD>`
+
+## Executar com Docker
+
+```bash
+docker run -p 8080:8080 raelk20/circleci-biblioteca:latest
+```
