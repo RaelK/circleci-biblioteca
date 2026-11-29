@@ -2,7 +2,7 @@
 #  Pipeline de implantacao - circleci-biblioteca (BiblioTech)
 #  Etapa 1 - Commit:     build + testes de unidade + testes de integracao
 #  Etapa 2 - Aceitacao:  sobe a aplicacao e roda o teste de aceitacao (REST Assured)
-#  Etapa 3 - Lancamento: (Etapa 5 do trabalho) Docker Hub + Render
+#  Etapa 3 - Lancamento: imagem Docker -> Docker Hub -> deploy no Render
 # =====================================================================
 version: 2.1
 
@@ -105,6 +105,58 @@ jobs:
       - coletar-resultados:
           pasta: aceitacao
 
+
+  # ------------------------------------------------------------------
+  # ETAPA DE LANCAMENTO
+  # Variaveis no Context "bibliotech-deploy" (CircleCI > Organization Settings > Contexts):
+  #   DOCKERHUB_USER, DOCKERHUB_TOKEN   (obrigatorias)
+  #   RENDER_DEPLOY_HOOK_URL, RENDER_APP_URL   (adicionadas depois de criar o servico no Render)
+  # ------------------------------------------------------------------
+  release:
+    executor: java21
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - setup_remote_docker
+      - run:
+          name: Definir versao e nome da imagem
+          command: |
+            VERSAO=$(sed -n '/<artifactId>bibliotech<\/artifactId>/{n;s/.*<version>\(.*\)<\/version>.*/\1/p;}' pom.xml)
+            echo "export VERSAO=${VERSAO:-dev}" >> "$BASH_ENV"
+            echo "export IMAGEM=${DOCKERHUB_USER}/circleci-biblioteca" >> "$BASH_ENV"
+            echo "export COMMIT=${CIRCLE_SHA1:0:7}" >> "$BASH_ENV"
+      - run:
+          name: Construir a imagem Docker
+          command: |
+            echo "Imagem: $IMAGEM  |  tags: $VERSAO, $COMMIT, latest"
+            docker build -t "$IMAGEM:$VERSAO" -t "$IMAGEM:$COMMIT" -t "$IMAGEM:latest" .
+      - run:
+          name: Publicar no Docker Hub
+          command: |
+            echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin
+            docker push --all-tags "$IMAGEM"
+      - run:
+          name: Implantar no Render (deploy hook)
+          command: |
+            if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+              echo "RENDER_DEPLOY_HOOK_URL ainda nao configurada - imagem publicada, deploy no Render pulado."
+              exit 0
+            fi
+            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL" > /dev/null
+            echo "Deploy solicitado ao Render (imagem $IMAGEM:latest = commit $COMMIT)"
+      - run:
+          name: Verificar a aplicacao em producao (smoke test)
+          command: |
+            if [ -z "$RENDER_APP_URL" ]; then echo "RENDER_APP_URL nao configurada - verificacao pulada."; exit 0; fi
+            for i in $(seq 1 40); do
+              if curl -sf "$RENDER_APP_URL/actuator/health" | grep -q UP; then
+                echo "Producao no ar: $RENDER_APP_URL"; exit 0
+              fi
+              sleep 15
+            done
+            echo "Producao nao respondeu UP em 10 minutos"; exit 1
+
 workflows:
   pipeline-de-implantacao:
     jobs:
@@ -114,6 +166,13 @@ workflows:
       - acceptance-test:
           requires:
             - build-and-test
+          filters:
+            branches:
+              only: main
+      # Roda somente em commits na main, apos a aceitacao
+      - release:
+          requires:
+            - acceptance-test
           filters:
             branches:
               only: main

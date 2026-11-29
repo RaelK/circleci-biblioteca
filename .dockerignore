@@ -1,0 +1,3 @@
+# Envia ao Docker apenas o .jar gerado pelo pipeline
+*
+!workspace/app.jar
